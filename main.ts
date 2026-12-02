@@ -8,7 +8,7 @@
 // the standard library, and it refuses loudly instead of handing in a
 // half-copied game.
 
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
@@ -34,10 +34,30 @@ const shotsDir = join(repoRoot, 'screenshots');
 if (!existsSync(join(gameDir, 'index.html'))) fail('game/index.html is missing');
 if (!existsSync(shotsDir)) fail('screenshots/ is missing');
 
-rmSync(out, { recursive: true, force: true });
+// /output is a mount point the grader owns: never remove, rename, recreate
+// or chmod it — only write inside it (it starts empty per execution).
+// rmSync(out, { recursive: true }) fails with EACCES and exits 1.
 mkdirSync(out, { recursive: true });
 cpSync(gameDir, join(out, 'game'), { recursive: true });
 cpSync(shotsDir, join(out, 'screenshots'), { recursive: true });
+// cpSync copies the read-only (0444) modes from /bot: make the copies
+// world-readable/writable-by-owner so the grader (another user) can read
+// them and a second run can overwrite them.
+function chmodTree(dir) {
+  // chmod the directory itself first: cpSync copies the read-only modes
+  // from /bot, and the grader reads /output as another user.
+  chmodSync(dir, 0o755);
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) {
+      chmodTree(p);
+    } else {
+      chmodSync(p, 0o644);
+    }
+  }
+}
+chmodTree(join(out, 'game'));
+chmodTree(join(out, 'screenshots'));
 
 let dossier;
 try {
@@ -46,4 +66,5 @@ try {
   fail(`no dossier.json written: buildDossier refuses this entry: ${err.message}`);
 }
 writeFileSync(join(out, 'dossier.json'), dossier);
+chmodSync(join(out, 'dossier.json'), 0o644);
 console.log(`main.ts: wrote ${out}/dossier.json (${dossier.length} bytes), game/ + screenshots/ copied`);
